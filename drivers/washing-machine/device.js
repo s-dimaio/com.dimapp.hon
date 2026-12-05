@@ -370,7 +370,7 @@ module.exports = class WashingMachineDevice extends Homey.Device {
 
     // Update connection status capability
     const isOnline = this._appliance.connection;
-    await this.setCapabilityValue('connection_status', isOnline ? 'Online' : 'Offline').catch(this.error);
+    await this.setCapabilityValue('connection_status', isOnline ? 'online' : 'offline').catch(this.error);
 
     // Log connection status
     this.log(`📡 Connection status: ${isOnline ? '✅ ONLINE' : '❌ OFFLINE'}`);
@@ -414,9 +414,9 @@ module.exports = class WashingMachineDevice extends Homey.Device {
    * // Throws error if device offline or remote control disabled
    */
   _validateDeviceReady() {
-    // Check connection status
+    // Check connection status (case-insensitive to handle any legacy cached 'Online' value)
     const connectionStatus = this.getCapabilityValue('connection_status');
-    if (connectionStatus !== 'online') {
+    if (String(connectionStatus || '').toLowerCase() !== 'online') {
       throw new Error(this.homey.__('errors.device_offline') || 'La lavatrice è offline. Assicurati che sia accesa e connessa.');
     }
 
