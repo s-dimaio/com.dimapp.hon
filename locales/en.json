@@ -1,17 +1,20 @@
 {
   "pair": {
     "login_failed": "Login failed. Please check your credentials.",
+    "password_expired": "Your hOn password has expired. Please change it in the official hOn app and try again.",
     "list_failed": "Failed to retrieve devices. Please try again."
   },
   "repair": {
-    "login_failed": "Repair failed. Please check your credentials."
+    "login_failed": "Repair failed. Please check your credentials.",
+    "password_expired": "Your hOn password has expired. Please change it in the official hOn app and try again."
   },
   "device": {
     "not_authenticated": "Not authenticated. Please repair the device.",
     "not_found": "Device not found in your hOn account.",
     "init_failed": "Device initialization failed.",
     "offline": "Device is offline.",
-    "manual_wash": "Manual wash"
+    "manual_wash": "Manual wash",
+    "mqtt_disconnected": "Real-time connection lost, retrying..."
   },
   "program": {
     "unknown": "Unknown",

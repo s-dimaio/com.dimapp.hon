@@ -1,13 +1,133 @@
 'use strict';
 
 const Homey = require('homey');
-const { HonAppliance } = require('java-hon');
+const { HonAppliance, formatError } = require('java-hon');
 
 /**
  * Device class per le lavatrici hOn
  * Gestisce la comunicazione con l'appliance e gli aggiornamenti real-time via MQTT
  */
 module.exports = class WashingMachineDevice extends Homey.Device {
+
+  /**
+   * Formats an error object into a readable non-empty string, including AggregateError details
+   * @private
+   * @param {Error|AggregateError|string|null|undefined} error - Error to format
+   * @returns {string} Readable diagnostic error message
+   * @example
+   * this.error('Device error:', this._formatError(error));
+   */
+  _formatError(error) {
+    if (typeof formatError === 'function') {
+      return formatError(error);
+    }
+    if (!error) return 'Unknown error';
+    return error.message || error.code || String(error);
+  }
+
+  /**
+   * Gets the base retry delay in milliseconds for network recovery timers
+   * @private
+   * @returns {number} Base delay in milliseconds (default 30000)
+   * @example
+   * const delay = this._getRetryBaseDelayMs();
+   */
+  _getRetryBaseDelayMs() {
+    return Number(this._retryBaseDelayMs) > 0 ? Number(this._retryBaseDelayMs) : 30000;
+  }
+
+  /**
+   * Gets the maximum retry delay in milliseconds for exponential backoff timers
+   * @private
+   * @returns {number} Maximum delay in milliseconds (default 300000)
+   * @example
+   * const maxDelay = this._getRetryMaxDelayMs();
+   */
+  _getRetryMaxDelayMs() {
+    return Number(this._retryMaxDelayMs) > 0 ? Number(this._retryMaxDelayMs) : 300000;
+  }
+
+  /**
+   * Schedules an automatic retry of _initializeDevice() using exponential backoff
+   * @private
+   * @returns {void}
+   * @example
+   * this._scheduleInitRetry();
+   */
+  _scheduleInitRetry() {
+    if (this._isUninitializing || this._initRetryTimer) {
+      return;
+    }
+
+    const baseDelay = this._getRetryBaseDelayMs();
+    const maxDelay = this._getRetryMaxDelayMs();
+    const delay = Math.min(baseDelay * Math.pow(2, this._initRetryAttempts || 0), maxDelay);
+    this._initRetryAttempts = (this._initRetryAttempts || 0) + 1;
+
+    this.log(`🔄 Scheduling device initialization retry #${this._initRetryAttempts} in ${Math.round(delay / 1000)}s...`);
+
+    this._initRetryTimer = this.homey.setTimeout(() => {
+      this._initRetryTimer = null;
+      this._initializeDevice().catch((err) => {
+        this.error('Device initialization retry failed:', this._formatError(err));
+      });
+    }, delay);
+  }
+
+  /**
+   * Cancels any pending device initialization retry timer
+   * @private
+   * @returns {void}
+   * @example
+   * this._clearInitRetry();
+   */
+  _clearInitRetry() {
+    if (this._initRetryTimer) {
+      this.homey.clearTimeout(this._initRetryTimer);
+      this._initRetryTimer = null;
+    }
+  }
+
+  /**
+   * Schedules an automatic retry of initializeMqtt() using exponential backoff
+   * @private
+   * @returns {void}
+   * @example
+   * this._scheduleMqttRetry();
+   */
+  _scheduleMqttRetry() {
+    if (this._isUninitializing || this._mqttRetryTimer) {
+      return;
+    }
+
+    const baseDelay = this._getRetryBaseDelayMs();
+    const maxDelay = this._getRetryMaxDelayMs();
+    const delay = Math.min(baseDelay * Math.pow(2, this._mqttRetryAttempts || 0), maxDelay);
+    this._mqttRetryAttempts = (this._mqttRetryAttempts || 0) + 1;
+
+    this.log(`🔄 Scheduling MQTT initialization retry #${this._mqttRetryAttempts} in ${Math.round(delay / 1000)}s...`);
+
+    this._mqttRetryTimer = this.homey.setTimeout(() => {
+      this._mqttRetryTimer = null;
+      this.initializeMqtt().catch((err) => {
+        this.error('MQTT initialization retry failed:', this._formatError(err));
+      });
+    }, delay);
+  }
+
+  /**
+   * Cancels any pending MQTT initialization retry timer
+   * @private
+   * @returns {void}
+   * @example
+   * this._clearMqttRetry();
+   */
+  _clearMqttRetry() {
+    if (this._mqttRetryTimer) {
+      this.homey.clearTimeout(this._mqttRetryTimer);
+      this._mqttRetryTimer = null;
+    }
+  }
 
   // ═══════════════════════════════════════════════════════════════════════
   // CAPABILITY MANAGEMENT & UPDATES
@@ -534,12 +654,12 @@ module.exports = class WashingMachineDevice extends Homey.Device {
             return;
           }
 
-          // Attributes are already loaded by loadAppliances()
-          // Just update capabilities with current state
+          // Fetch fresh attributes from REST API while MQTT is offline, then update capabilities
+          await this._appliance.loadAttributes();
           await this._updateCapabilities();
         }
       } catch (error) {
-        this.error('Polling error:', error.message);
+        this.error('Polling error:', this._formatError(error));
       }
     }, 10 * 60 * 1000); // 10 minuti
   }
@@ -589,7 +709,7 @@ module.exports = class WashingMachineDevice extends Homey.Device {
     // Handler for MQTT disconnection
     this._disconnectedHandler = () => {
       this.log('⚠️ MQTT disconnected, device may not receive real-time updates');
-      this.setWarning('MQTT disconnected').catch(this.error);
+      this.setWarning(this.homey.__('device.mqtt_disconnected')).catch(this.error);
 
       // Start adaptive polling as backup
       this.log('🔄 Activating adaptive polling as backup');
@@ -599,6 +719,8 @@ module.exports = class WashingMachineDevice extends Homey.Device {
     // Handler for MQTT reconnection
     this._connectedHandler = () => {
       this.log('✅ MQTT reconnected, resuming real-time updates');
+      this._clearMqttRetry();
+      this._mqttRetryAttempts = 0;
       this.unsetWarning().catch(this.error);
 
       // Stop adaptive polling when MQTT is back
@@ -669,13 +791,34 @@ module.exports = class WashingMachineDevice extends Homey.Device {
    * // Loads all appliance data and sets up real-time updates
    */
   async _initializeDevice() {
+    this._clearInitRetry();
+
     try {
       const app = this.homey.app;
 
       if (!app.isAuthenticated()) {
-        this.log('App not authenticated, waiting...');
-        this.setUnavailable(this.homey.__('device.not_authenticated') || 'Not authenticated');
-        return;
+        if (
+          typeof app.hasSavedTokens === 'function' &&
+          app.hasSavedTokens() &&
+          typeof app.isLastRestoreNetworkError === 'function' &&
+          app.isLastRestoreNetworkError()
+        ) {
+          this.log('Session restore previously failed due to network error, retrying session restore...');
+          const restored = await app._tryRestoreSession();
+          if (!restored) {
+            if (app.isLastRestoreNetworkError()) {
+              this.setUnavailable(this.homey.__('device.init_failed') || 'Initialization failed');
+              this._scheduleInitRetry();
+            } else {
+              this.setUnavailable(this.homey.__('device.not_authenticated') || 'Not authenticated');
+            }
+            return;
+          }
+        } else {
+          this.log('App not authenticated, waiting...');
+          this.setUnavailable(this.homey.__('device.not_authenticated') || 'Not authenticated');
+          return;
+        }
       }
 
       // Carica appliances
@@ -845,12 +988,15 @@ module.exports = class WashingMachineDevice extends Homey.Device {
       // Adaptive polling: will start only if MQTT fails to connect
       this._startPolling();
 
+      this._initRetryAttempts = 0;
+      this._clearInitRetry();
       this.setAvailable();
       this.log('Device fully initialized');
 
     } catch (error) {
-      this.error('Failed to initialize device:', error.message);
+      this.error('Failed to initialize device:', this._formatError(error));
       this.setUnavailable(this.homey.__('device.init_failed') || `Initialization failed: ${error.message}`);
+      this._scheduleInitRetry();
     }
   }
 
@@ -1265,10 +1411,20 @@ module.exports = class WashingMachineDevice extends Homey.Device {
       // Setup MQTT handlers for this specific device
       this._setupMqttHandlers();
 
+      this._clearMqttRetry();
+      this._mqttRetryAttempts = 0;
+      if (typeof mqttClient.isConnected === 'function' && mqttClient.isConnected()) {
+        this.unsetWarning().catch(this.error);
+        this._stopPolling();
+      }
+
       this.log('MQTT handlers registered');
 
     } catch (error) {
-      this.error('Failed to initialize MQTT:', error.message);
+      this.error('Failed to initialize MQTT:', this._formatError(error));
+      this.setWarning(this.homey.__('device.mqtt_disconnected')).catch(this.error);
+      this._startPolling();
+      this._scheduleMqttRetry();
     }
   }
 
@@ -1356,8 +1512,13 @@ module.exports = class WashingMachineDevice extends Homey.Device {
     this.log('onInit - Device - Washing Machine Device initializing:', this.getName());
 
     // Stato interno
+    this._isUninitializing = false;
     this._appliance = null;
     this._pollInterval = null;
+    this._initRetryTimer = null;
+    this._initRetryAttempts = 0;
+    this._mqttRetryTimer = null;
+    this._mqttRetryAttempts = 0;
     this._lastMachMode = null; // Track machMode changes for flow triggers
 
     // Registra capability listeners
@@ -1417,8 +1578,26 @@ module.exports = class WashingMachineDevice extends Homey.Device {
   }
 
   /**
+   * Clean up device timers, polling intervals, and event listeners when uninitializing
+   * @public
+   * @async
+   * @returns {Promise<void>}
+   * @example
+   * // Called automatically by Homey when the app or driver stops
+   * await device.onUninit();
+   */
+  async onUninit() {
+    this.log('Washing Machine Device uninitializing:', this.getName());
+    this._isUninitializing = true;
+    this._clearInitRetry();
+    this._clearMqttRetry();
+    this._stopPolling();
+    this._unregisterMqttHandlers();
+  }
+
+  /**
    * Clean up device resources when deleted
-   * Stops polling, unregisters MQTT handlers, and clears appliance data
+   * Stops polling, retry timers, unregisters MQTT handlers, and clears appliance data
    * @public
    * @async
    * @returns {Promise<void>}
@@ -1430,6 +1609,9 @@ module.exports = class WashingMachineDevice extends Homey.Device {
     this.log('Washing Machine Device deleted:', this.getName());
 
     // Cleanup
+    this._isUninitializing = true;
+    this._clearInitRetry();
+    this._clearMqttRetry();
     this._stopPolling();
     this._unregisterMqttHandlers();
     this._appliance = null;

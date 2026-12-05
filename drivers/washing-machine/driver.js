@@ -1,12 +1,32 @@
 'use strict';
 
 const Homey = require('homey');
+const { HonPasswordExpiredError, formatError } = require('java-hon');
 
 /**
  * Driver for hOn washing machines
  * Manages pairing and device detection
  */
 module.exports = class WashingMachineDriver extends Homey.Driver {
+
+  /**
+   * Checks whether an authentication error was caused by an expired hOn password
+   * @private
+   * @param {Error|null|undefined} error - Error thrown during authentication
+   * @returns {boolean} True if the error indicates an expired password
+   * @example
+   * if (this._isPasswordExpiredError(error)) {
+   *   throw new Error(this.homey.__('pair.password_expired'));
+   * }
+   */
+  _isPasswordExpiredError(error) {
+    if (!error) return false;
+    return (
+      (typeof HonPasswordExpiredError === 'function' && error instanceof HonPasswordExpiredError) ||
+      error.name === 'HonPasswordExpiredError' ||
+      error.code === 'PASSWORD_EXPIRED'
+    );
+  }
 
   /**
    * onInit is called when the driver is initialized.
@@ -60,7 +80,11 @@ module.exports = class WashingMachineDriver extends Homey.Driver {
         await app.authenticate(email, password);
         return true;
       } catch (error) {
-        this.error('Login failed:', error.message);
+        if (this._isPasswordExpiredError(error)) {
+          this.error('Login failed: hOn password expired');
+          throw new Error(this.homey.__('pair.password_expired'));
+        }
+        this.error('Login failed:', typeof formatError === 'function' ? formatError(error) : error.message);
         throw new Error(this.homey.__('pair.login_failed') || `Login failed: ${error.message}`);
       }
     });
@@ -126,7 +150,7 @@ module.exports = class WashingMachineDriver extends Homey.Driver {
         this.log(`🔍 list_devices - Returning ${devices.length} device(s) to Homey pairing UI`);
         return devices;
       } catch (error) {
-        this.error('Failed to list devices:', error.message);
+        this.error('Failed to list devices:', typeof formatError === 'function' ? formatError(error) : error.message);
         throw new Error(this.homey.__('pair.list_failed') || `Failed to list devices: ${error.message}`);
       }
     });
@@ -176,7 +200,11 @@ module.exports = class WashingMachineDriver extends Homey.Driver {
         await device.reinitialize(applianceInfo);
         return true;
       } catch (error) {
-        this.error('Repair login failed:', error.message);
+        if (this._isPasswordExpiredError(error)) {
+          this.error('Repair login failed: hOn password expired');
+          throw new Error(this.homey.__('repair.password_expired'));
+        }
+        this.error('Repair login failed:', typeof formatError === 'function' ? formatError(error) : error.message);
         throw new Error(this.homey.__('repair.login_failed') || `Repair failed: ${error.message}`);
       }
     });

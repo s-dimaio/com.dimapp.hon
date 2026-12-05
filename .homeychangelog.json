@@ -26,5 +26,9 @@
   "1.0.6": {
     "en": "Fixed authentication and device discovery issues where devices were not loaded from the hOn account",
     "it": "Risolti problemi di autenticazione e di scoperta dei dispositivi per cui gli elettrodomestici non venivano caricati dall'account hOn"
+  },
+  "1.0.7": {
+    "en": "(i) Updated account login compatibility and added a clearer message when the hOn password has expired; \n(ii) Improved connection stability and automatic recovery after temporary internet outages; \n(iii) General improvements.",
+    "it": "(i) Aggiornata la compatibilità di accesso all'account e aggiunto un messaggio più chiaro quando la password hOn è scaduta; \n(ii) Migliorata la stabilità della connessione e il ripristino automatico dopo interruzioni temporanee di rete; \n(iii) Miglioramenti generali."
   }
 }

@@ -1,17 +1,20 @@
 {
   "pair": {
     "login_failed": "Accesso fallito. Verifica le tue credenziali.",
+    "password_expired": "La tua password hOn è scaduta. Cambiala dall'app ufficiale hOn e riprova.",
     "list_failed": "Impossibile recuperare i dispositivi. Riprova."
   },
   "repair": {
-    "login_failed": "Riparazione fallita. Verifica le tue credenziali."
+    "login_failed": "Riparazione fallita. Verifica le tue credenziali.",
+    "password_expired": "La tua password hOn è scaduta. Cambiala dall'app ufficiale hOn e riprova."
   },
   "device": {
     "not_authenticated": "Non autenticato. Ripara il dispositivo.",
     "not_found": "Dispositivo non trovato nel tuo account hOn.",
     "init_failed": "Inizializzazione dispositivo fallita.",
     "offline": "Dispositivo offline.",
-    "manual_wash": "Lavaggio manuale"
+    "manual_wash": "Lavaggio manuale",
+    "mqtt_disconnected": "Connessione in tempo reale persa, nuovo tentativo in corso..."
   },
   "program": {
     "unknown": "Sconosciuto",

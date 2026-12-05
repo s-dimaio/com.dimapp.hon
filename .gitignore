@@ -19,6 +19,7 @@
 *.bat
 /.agent/
 TODO.txt
+/AI_PROJECT_HANDBOOK.md
 
 # IDE
 *.code-workspace

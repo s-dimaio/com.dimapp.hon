@@ -1,7 +1,7 @@
 'use strict';
 
 const Homey = require('homey');
-const { HonAuth, HonAPI, HonDevice, MQTTClient } = require('java-hon');
+const { HonAuth, HonAPI, HonDevice, MQTTClient, formatError, isNetworkError } = require('java-hon');
 
 /**
  * hOn SmartHome App for Homey
@@ -14,6 +14,22 @@ module.exports = class HonApp extends Homey.App {
   // ═══════════════════════════════════════════════════════════════════════
   // PRIVATE UTILITY METHODS
   // ═══════════════════════════════════════════════════════════════════════
+
+  /**
+   * Formats an error object into a readable non-empty string, including AggregateError details.
+   * @private
+   * @param {Error|AggregateError|string|null|undefined} error - Error to format
+   * @returns {string} Readable diagnostic error message
+   * @example
+   * this.error('Request failed:', this._formatError(error));
+   */
+  _formatError(error) {
+    if (typeof formatError === 'function') {
+      return formatError(error);
+    }
+    if (!error) return 'Unknown error';
+    return error.message || error.code || String(error);
+  }
 
   /**
    * Setup MQTT client event handlers for connection monitoring and routing
@@ -43,7 +59,7 @@ module.exports = class HonApp extends Homey.App {
 
     // Handle global MQTT errors
     this._mqttClient.on('error', (error) => {
-      this.error('MQTT error:', error.message);
+      this.error('MQTT error:', this._formatError(error));
       this.emit('mqtt:error', error);
     });
 
@@ -75,6 +91,7 @@ module.exports = class HonApp extends Homey.App {
    * }
    */
   async _tryRestoreSession() {
+    this._lastRestoreNetworkError = false;
     this.log('🔑 _tryRestoreSession() - Checking for saved tokens...');
     const savedTokens = this.homey.settings.get('honTokens');
 
@@ -108,26 +125,40 @@ module.exports = class HonApp extends Homey.App {
         return true;
       } else {
         this.log('🔑 _tryRestoreSession() - setTokens() failed (tokens likely expired), attempting refresh...');
-        // Try to refresh tokens
-        if (savedTokens.refreshToken) {
+        // Try to refresh tokens using CIAM sessionId or legacy refreshToken
+        if (savedTokens.sessionId || savedTokens.refreshToken) {
           try {
-            const refreshed = await this._auth.refresh(savedTokens.refreshToken);
+            const refreshed = await this._auth.refresh(
+              savedTokens.refreshToken || '',
+              savedTokens.sessionId || ''
+            );
             if (refreshed) {
               this.log('🔑 _tryRestoreSession() - Token refresh succeeded');
               this._api = new HonAPI(this._auth);
               return true;
             } else {
-              this.log('🔑 _tryRestoreSession() - Token refresh returned false, full login required');
+              if (typeof isNetworkError === 'function' && isNetworkError(this._auth.lastRefreshError)) {
+                this._lastRestoreNetworkError = true;
+                this.error(`🔑 _tryRestoreSession() - Token refresh failed due to network error: ${this._formatError(this._auth.lastRefreshError)}`);
+              } else {
+                this.log('🔑 _tryRestoreSession() - Token refresh returned false, full login required');
+              }
             }
           } catch (refreshError) {
-            this.error(`🔑 _tryRestoreSession() - Token refresh failed: ${refreshError.message}`);
+            if (typeof isNetworkError === 'function' && isNetworkError(refreshError)) {
+              this._lastRestoreNetworkError = true;
+            }
+            this.error(`🔑 _tryRestoreSession() - Token refresh failed: ${this._formatError(refreshError)}`);
           }
         } else {
-          this.log('🔑 _tryRestoreSession() - No refreshToken available, full login required');
+          this.log('🔑 _tryRestoreSession() - No sessionId or refreshToken available, full login required');
         }
       }
     } catch (error) {
-      this.error('Failed to restore session:', error.message);
+      if (typeof isNetworkError === 'function' && isNetworkError(error)) {
+        this._lastRestoreNetworkError = true;
+      }
+      this.error('Failed to restore session:', this._formatError(error));
       if (error.response) {
         this.error(`  HTTP ${error.response.status} - ${error.response.config?.url || ''}`);
         this.error(`  Response: ${JSON.stringify(error.response.data).substring(0, 300)}`);
@@ -136,6 +167,7 @@ module.exports = class HonApp extends Homey.App {
 
     // Clean up if restore fails
     this.log('🔑 _tryRestoreSession() - Session restore failed, cleaning up');
+    this._unregisterTokenHandler();
     this._auth = null;
     this._api = null;
     return false;
@@ -242,7 +274,7 @@ module.exports = class HonApp extends Homey.App {
       this.log('Authentication successful');
       return true;
     } catch (error) {
-      this.error('Authentication failed:', error.message);
+      this.error('Authentication failed:', this._formatError(error));
       this._unregisterTokenHandler();
       this._auth = null;
       this._api = null;
@@ -277,7 +309,7 @@ module.exports = class HonApp extends Homey.App {
 
       return translations;
     } catch (error) {
-      this.error('Failed to load translations:', error.message);
+      this.error('Failed to load translations:', this._formatError(error));
       return {};
     }
   }
@@ -342,6 +374,33 @@ module.exports = class HonApp extends Homey.App {
    *   console.log('User needs to authenticate');
    * }
    */
+  /**
+   * Checks whether saved authentication tokens exist in app settings
+   * @public
+   * @returns {boolean} True if saved tokens are present
+   * @example
+   * if (app.hasSavedTokens()) {
+   *   // Session restore can be attempted
+   * }
+   */
+  hasSavedTokens() {
+    return Boolean(this.homey.settings.get('honTokens'));
+  }
+
+  /**
+   * Indicates whether the most recent session restore attempt failed due to a
+   * transient network outage rather than invalid or revoked credentials
+   * @public
+   * @returns {boolean} True if last restore failed with a transient network error
+   * @example
+   * if (!app.isAuthenticated() && app.hasSavedTokens() && app.isLastRestoreNetworkError()) {
+   *   await app._tryRestoreSession();
+   * }
+   */
+  isLastRestoreNetworkError() {
+    return this._lastRestoreNetworkError === true;
+  }
+
   isAuthenticated() {
     return this._auth !== null && this._api !== null;
   }
@@ -386,7 +445,7 @@ module.exports = class HonApp extends Homey.App {
 
       return this._appliances;
     } catch (error) {
-      this.error('Failed to load appliances:', error.message);
+      this.error('Failed to load appliances:', this._formatError(error));
       if (error.response) {
         this.error(`  HTTP ${error.response.status} - ${error.response.config?.url || ''}`);
         this.error(`  Response: ${JSON.stringify(error.response.data).substring(0, 300)}`);
@@ -420,17 +479,25 @@ module.exports = class HonApp extends Homey.App {
     // Disconnect existing client
     await this.stopMqttClient();
 
+    const client = new MQTTClient(this._api, appliances);
+    this._mqttClient = client;
+
+    // Attach listeners BEFORE connecting so any initial connection 'error' event is handled safely
+    this._setupMqttRouting();
+
     try {
       this.log('Starting MQTT client for real-time updates...');
-      this._mqttClient = await MQTTClient.create(this._api, appliances);
-
-      // Setup message routing
-      this._setupMqttRouting();
+      await client.connect();
 
       this.log('MQTT client started successfully');
       return this._mqttClient;
     } catch (error) {
-      this.error('Failed to start MQTT client:', error.message);
+      this.error('Failed to start MQTT client:', this._formatError(error));
+      if (this._mqttClient === client) {
+        client.removeAllListeners();
+        await client.disconnect().catch(() => {});
+        this._mqttClient = null;
+      }
       throw error;
     }
   }
@@ -447,11 +514,13 @@ module.exports = class HonApp extends Homey.App {
    */
   async stopMqttClient() {
     if (this._mqttClient) {
+      const client = this._mqttClient;
+      this._mqttClient = null;
       try {
-        await this._mqttClient.disconnect();
-        this._mqttClient = null;
+        client.removeAllListeners();
+        await client.disconnect();
       } catch (error) {
-        this.error('Error stopping MQTT client:', error.message);
+        this.error('Error stopping MQTT client:', this._formatError(error));
       }
     }
   }
@@ -519,6 +588,7 @@ module.exports = class HonApp extends Homey.App {
     this._mqttClient = null;
     this._tokenHandler = null;
     this._appliances = [];
+    this._lastRestoreNetworkError = false;
 
     // Try to restore session from saved tokens
     await this._tryRestoreSession();
