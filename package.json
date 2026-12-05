@@ -5,7 +5,11 @@
   "main": "app.js",
   "scripts": {
     "debug:local": "node dev-scripts/sync-local-lib.js && homey app run --r",
-    "debug:github": "npm install && homey app run --r"
+    "debug:github": "npm install && homey app run --r",
+    "install:local": "node dev-scripts/sync-local-lib.js && homey app install",
+    "install:github": "npm install && homey app install",
+    "publish:local": "node dev-scripts/sync-local-lib.js && homey app publish",
+    "publish:github": "npm install && homey app publish"
   },
   "devDependencies": {
     "@types/homey": "npm:homey-apps-sdk-v3-types@^0.3.12"

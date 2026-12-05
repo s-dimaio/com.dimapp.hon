@@ -100,17 +100,17 @@ THEN: Pause wash cycle
 
 ## Local Development
 
-For developers who want to modify and test changes to the `java-hon` dependency library locally alongside the Homey app, two startup scripts are provided in `package.json`:
+For developers who want to modify and test changes to the `java-hon` dependency library locally alongside the Homey app, dedicated `:local` and `:github` scripts are provided in `package.json` for debugging, installing, and publishing:
 
-### 1. `npm run debug:local` (Local Development)
-This script is used for debugging with a local copy of the `JavahOn` library:
-* It synchronizes the files from your local `JavahOn` workspace directly to `node_modules/java-hon/` before running the Homey app.
+### 1. Local Mode (`debug:local`, `install:local`, `publish:local`)
+These scripts run with a local copy of the `JavahOn` library:
+* They synchronize the files from your local `JavahOn` workspace directly to `node_modules/java-hon/` before running `homey app run --r`, `homey app install`, or `homey app publish`.
 * **Setup**: [dev-scripts/sync-local-lib.js](dev-scripts/sync-local-lib.js) automatically detects a sibling `JavahOn` folder (e.g. `../JavahOn` or `../../VSCode/JavahOn`). If your workspace is located elsewhere, set the `JAVAHON_LOCAL_PATH` environment variable or update the `LOCAL_LIB_SRC` constant in [dev-scripts/sync-local-lib.js](dev-scripts/sync-local-lib.js) to the absolute path of your local `JavahOn` workspace (e.g. `'D:\\Workspace\\VSCode\\JavahOn'`).
-* **Fallback**: If the folder is not found or not configured, the script will show a red error and block execution (preventing the Homey app from running) to remind you to set the path.
+* **Fallback**: If the folder is not found or not configured, the script will show a red error and block execution (preventing the Homey command from running) to remind you to set the path.
 
-### 2. `npm run debug:github` (Standard Execution)
-This script runs the Homey app using the official library version specified in `package.json` (pointing to the GitHub repository):
-* It performs a fresh `npm install` to ensure the GitHub version is used and then runs the app.
+### 2. GitHub Mode (`debug:github`, `install:github`, `publish:github`)
+These scripts run using the official library version specified in `package.json` (pointing to the GitHub repository):
+* They perform a fresh `npm install` to ensure the GitHub version is used and then run `homey app run --r`, `homey app install`, or `homey app publish`.
 
 ## Troubleshooting
 
